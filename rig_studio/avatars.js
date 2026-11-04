@@ -6,4 +6,5 @@ window.AVATARS = [
   { id: "car4", name: "🐅 เสือขาว" },
   { id: "car5", name: "🥼 เสือขาวชุดสูท" },
   { id: "car6", name: "🍡 จิบิเสือขาว" },
+  { id: "car7", name: "🐱 Phuma จิบิหูแมว" },
 ];

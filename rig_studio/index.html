@@ -7,7 +7,7 @@
   html, body { margin: 0; height: 100%; overflow: hidden; background: #222; }
   #stage { position: absolute; inset: 0; display: flex; justify-content: center; align-items: flex-end; }
   #avatar { position: relative; width: 1024px; height: 1536px; transform-origin: 50% 100%; }
-  #avatar img { position: absolute; pointer-events: none; user-select: none; }
+  #avatar img, #avatar canvas.seq { position: absolute; pointer-events: none; user-select: none; }
   .full { left: 0; top: 0; width: 1024px; height: 1536px; }
   .grp { position: absolute; left: 0; top: 0; width: 1024px; height: 1536px; will-change: transform; }
   /* will-change:auto — ไม่ให้ชั้น mask แยกเลเยอร์ GPU เอง (mask + ลูกที่ transform ทุกเฟรม เคยทำตาดำหายในบางเครื่อง/OBS) */
@@ -412,9 +412,9 @@ function buildMouth(parent) {
   if (!m) return;
   CONFIG_PARTS.add("ปาก"); CONFIG_ANIMATED.add("ปาก");
   const mk = f => {
-    const el = document.createElement("img");
+    const el = m.seq ? makeSeq(f) : document.createElement("img");
     el.dataset.part = "ปาก";
-    el.src = DIR + f + "?v=" + VER;
+    if (m.seq) el.style.width = m.w + "px"; else el.src = DIR + f + "?v=" + VER;
     if (m.type !== "grid" && m.posLT) { el.style.left = m.posLT[0] + "px"; el.style.top = m.posLT[1] + "px"; }
     else el.classList.add("full");
     (partEls["ปาก"] ??= []).push(el);
@@ -436,6 +436,33 @@ function buildMouth(parent) {
   }
 }
 
+// ---------- ชิ้นแบบเฟรมเรียง (nd.seq): ภาพเคลื่อนไหวจาก EmoteLab ที่วางแทนรูปนิ่ง
+// ยังขยับตามริก/จับหน้าได้เหมือนชิ้นปกติ ทุกชิ้นใช้เลขเฟรมเดียวกันจึงตรงกันเสมอ
+const seqs = [], exprEls = [];
+function makeSeq(dir) {
+  const cv = document.createElement("canvas");
+  cv.className = "seq";
+  const s = { cv, g: cv.getContext("2d"), frames: null, shown: -1 };
+  seqs.push(s);
+  Promise.all(Array.from({ length: def.seq.frames }, (_, i) => new Promise((ok, no) => {
+    const im = new Image();
+    im.onload = () => createImageBitmap(im).then(ok, () => ok(im));
+    im.onerror = () => no(new Error(dir + "/" + i));
+    im.src = DIR + dir + "/" + String(i).padStart(3, "0") + ".webp?v=" + VER;
+  }))).then(a => { cv.width = a[0].width; cv.height = a[0].height; s.frames = a; })
+    .catch(e => console.warn("โหลดเฟรมไม่ได้:", e.message));
+  return cv;
+}
+function drawSeqs(now) {
+  requestAnimationFrame(drawSeqs);
+  const i = Math.floor(now * def.seq.fps / 1000) % def.seq.frames;
+  for (const s of seqs) {
+    if (!s.frames || s.shown === i || s.cv.style.opacity === "0") continue;
+    s.g.clearRect(0, 0, s.cv.width, s.cv.height);
+    s.g.drawImage(s.frames[i], 0, 0);
+    s.shown = i;
+  }
+}
 function build(nodes, parent) {
   for (const nd of nodes) {
     if (nd.special === "mouth") { buildMouth(parent); continue; }
@@ -453,13 +480,15 @@ function build(nodes, parent) {
       build(nd.children, dv);
       continue;
     }
-    const el = document.createElement("img");
+    const el = nd.seq ? makeSeq(nd.seq) : document.createElement("img");
     el.dataset.part = nd.part;
+    if (nd.expr || nd.offBy) exprEls.push({ el, on: nd.expr, off: nd.offBy, shut: nd.shut });
+    if (nd.expr) el.style.opacity = 0;
     if (nd.pos) { el.style.left = nd.pos[0] + "px"; el.style.top = nd.pos[1] + "px"; }
     else el.classList.add("full");
     if (nd.w) { el.style.width = nd.w + "px"; el.dataset.w = nd.w; } // จำฐานกว้างไว้ให้สไลเดอร์ขนาดคิดจากค่านี้
     if (nd.origin) el.style.transformOrigin = nd.origin[0] + "px " + nd.origin[1] + "px";
-    el.src = DIR + nd.src + "?v=" + VER;
+    if (!nd.seq) el.src = DIR + nd.src + "?v=" + VER;
     elDefault.set(el, { m: nd.motion, k: nd.k, hasOrigin: !!nd.origin });
     CONFIG_PARTS.add(nd.part);
     if (nd.motion || nd.special) CONFIG_ANIMATED.add(nd.part);
@@ -482,6 +511,7 @@ wrap.className = "grp";
 wrap.id = "emoteWrap";
 avatar.append(wrap);
 build(def.layers || [], wrap);
+if (seqs.length) requestAnimationFrame(drawSeqs);
 const zzz = document.createElement("div");
 zzz.id = "zzz";
 zzz.innerHTML = "<span>Z</span><span>z</span><span>z</span>";
@@ -833,6 +863,7 @@ let beatAvg = 0.05, beatNext = 0, beatPulse = 0;
 let camOn = false, camStream = null, camNX = 0, camNY = 0, camAt = -1e9, camPrev = null, camTimer = 0, camKick = 0;
 let faceOn = false, faceLm = null, faceVid = null, faceStream = null, faceLoop = 0, faceNeu = null;
 let faceNX = 0, faceNY = 0, faceRoll = 0, faceJaw = 0, faceBlink = 0, faceAt = -1e9;
+let faceBS = {}, faceBS0 = null, handLm = null, handTick = 0; // ค่าสีหน้าล่าสุด / ค่าหน้าเฉยตอนเริ่มจับ
 
 // อีโมต 1-9: กดเลขในหน้านี้ / Ctrl+Alt+เลข ทั้งเครื่อง (ผ่านตัวช่วย) / window.emote(n) จากคอนโซล
 // 1 พยักหน้า 2 ส่ายหน้า 3 ตกใจ 4 เอียงคอ 5 เด้งดีใจ 6 หมุน 7 สั่น 8 หลับ/ตื่น 9 ตื่นเต้น
@@ -949,6 +980,10 @@ async function startFace() {
     faceVid = document.createElement("video");
     faceVid.srcObject = faceStream; faceVid.muted = true;
     await faceVid.play();
+    if (def.hands && !handLm) handLm = await vision.HandLandmarker.createFromOptions(files, {
+      baseOptions: { modelAssetPath: "vendor/hand_landmarker.task" }, runningMode: "VIDEO", numHands: 2,
+    }).catch(e => { console.warn("จับมือไม่ได้:", e.message); return null; });
+    faceBS0 = null;
     faceOn = true; faceNeu = null; // ท่าแรกที่เจอ = ท่ากลาง (นั่งตรง ๆ ตอนกดนะ)
     $("faceBtn").classList.add("on"); $("faceBtn").textContent = "🙂";
     const step = () => {
@@ -971,7 +1006,13 @@ async function startFace() {
           const g = nm => (bs.find(c => c.categoryName === nm) || {}).score || 0;
           faceJaw = Math.min(1, g("jawOpen") * 2.2);
           faceBlink = (g("eyeBlinkLeft") + g("eyeBlinkRight")) / 2;
+          if (def.expr) {
+            faceBS = {};
+            for (const c of bs) faceBS[c.categoryName] = c.score;
+            faceBS0 ??= faceBS;
+          }
         }
+        if (handLm && ++handTick % 3 === 0) readHands(handLm.detectForVideo(faceVid, performance.now()));
       }
       faceLoop = requestAnimationFrame(step);
     };
@@ -981,6 +1022,38 @@ async function startFace() {
     alert("เปิดโหมดจับหน้าไม่ได้: " + err.message +
       "\n• ต้องเปิดผ่าน เปิดอวตาร.bat (เซิร์ฟเวอร์) หรือใน OBS\n• ต้องมีโฟลเดอร์ vendor/ ครบ (ดู README)");
   }
+}
+// มือลอยตามมือจริง: ตำแหน่งบนจอเทียบจากภาพกล้องแบบกระจก แล้วเก็บเป็นระยะห่างจากท่าพัก
+const handPos = [{ x: 0, y: 0, tx: 0, ty: 0, at: -1e9 }, { x: 0, y: 0, tx: 0, ty: 0, at: -1e9 }];
+function readHands(res) {
+  const h = def.hands, seen = (res.landmarks || []).map(l => ({ x: 1 - l[9].x, y: l[9].y })).sort((a, b) => a.x - b.x);
+  seen.forEach((m, i) => {
+    const side = seen.length > 1 ? i : (m.x < 0.5 ? 0 : 1), p = handPos[side];
+    p.tx = Math.max(60, Math.min(964, 512 + (m.x - 0.5) * h.gain[0])) - h.rest[side][0];
+    p.ty = Math.max(560, Math.min(1500, h.top + m.y * h.gain[1])) - h.rest[side][1];
+    p.at = performance.now();
+  });
+}
+function stepHands(now, dt) {
+  for (const p of handPos) {
+    const ok = now - p.at < 400, k = 1 - Math.pow(0.0008, dt); // ไม่เห็นมือ = กลับท่าพัก
+    p.x += ((ok ? p.tx : 0) - p.x) * k;
+    p.y += ((ok ? p.ty : 0) - p.y) * k;
+  }
+}
+// สีหน้าจากกล้อง: วัดส่วนที่เพิ่มจากหน้าเฉยตอนเริ่มจับ จึงไม่แวบขึ้นเองตามหน้าตาแต่ละคน
+const exprV = {};
+function stepExpr(dt, fresh) {
+  for (const k in def.expr) {
+    const x = def.expr[k];
+    const raw = !fresh || !faceBS0 ? 0 : x.bs.reduce((a, n) => a + Math.max(0, (faceBS[n] || 0) - (faceBS0[n] || 0)), 0) / x.bs.length;
+    const t = Math.max(0, Math.min(1, (raw - x.lo) / (x.hi - x.lo)));
+    exprV[k] = (exprV[k] || 0) + (t - (exprV[k] || 0)) * (1 - Math.pow(0.002, dt));
+  }
+  const most = names => Math.max(0, ...names.map(n => exprV[n] || 0));
+  const shut = E.mouth0 ? +E.mouth0.style.opacity : 1; // ปากพิเศษโชว์ตอนหุบ ถ้าอ้าปากให้ปากจริงนำ
+  for (const x of exprEls) x.el.style.opacity = (x.on ? exprV[x.on] : 1 - most(x.off)) * (x.shut ? shut : 1);
+  if (E.mouth0 && def.mouth.closedOff) E.mouth0.style.opacity = shut * (1 - most(def.mouth.closedOff));
 }
 function stopFace() {
   faceOn = false; faceAt = -1e9;
@@ -1255,13 +1328,16 @@ function loop(now) {
   prevSmooth = smooth;
 
   // ปาก: gamma curve + flutter ระหว่างพูด (โหมดจับหน้า: อ้าปากเงียบ ๆ ปากก็ขยับตาม)
-  const faceJawNow = faceOn && now - faceAt < 800 ? faceJaw : 0;
+  // ชิ้นเฟรมเรียงตามกล้องตรง ๆ: ตัดค่าคางตอนหุบ (ไม่เคยเป็นศูนย์จริง) และไม่ใส่ flutter ไม่งั้นปากกะพริบตอนอ้าค้าง
+  const faceJawNow = faceOn && now - faceAt < 800 ? (def.seq ? Math.max(0, faceJaw - 0.15) / 0.85 : faceJaw) : 0;
   const targetO = Math.max(faceJawNow,
     Math.pow(Math.max(0, Math.min(1, (smooth - 0.05) * 1.75)), 0.8));
   openness += (targetO - openness) * (1 - Math.pow(targetO > openness ? 0.0001 : 0.008, dt));
-  const flutter = (Math.sin(now / 45) * Math.sin(now / 97 + 1)) * 0.07
+  const flutter = def.seq && faceJawNow ? 0 : (Math.sin(now / 45) * Math.sin(now / 97 + 1)) * 0.07
                   * Math.min(1, openness * 3) * Math.min(1, (1 - openness) * 3);
   setMouth01(openness + flutter, now);
+  if (def.expr) stepExpr(dt, faceOn && now - faceAt < 800);
+  if (def.hands) stepHands(now, dt);
 
   // แก้มแดง (ใช้กับชิ้น motion=blush): ขึ้นไว คลายช้า
   const blushT = Math.max(0, Math.min(1, (smooth - 0.15) * 2.2));
@@ -1385,14 +1461,16 @@ function loop(now) {
 
   // ---- สัญญาณกลางของแต่ละ motion (คำนวณครั้งเดียว แชร์ทุกชิ้น) ----
   // ดริฟท์ขยับเอง (เทอม nz) คูณ lk — ค่าน้อย = นั่งนิ่งสุขุม / การหันตามเมาส์คงเดิม
+  // ชิ้นเฟรมเรียงมีภาพมุมตรงมุมเดียว จึงขยายระยะก้มเงย/หันให้เห็นชัด (ตัวละครอื่นคงเดิม)
+  const mvk = def.seq ? 3.5 : 1;
   const hr = sRot.step(mx2 * 2.2 + nz(t, 0.23, 0.52, 0.89) * 0.45 * lk + eRot
              + sleepFactor * 5 + (faceFresh ? faceRoll * 0.8 : 0), dt, 6, 0.85);
-  const hx = sX.step(mx2 * 7 + nz(t, 0.19, 0.44, 0.83) * 2.2 * lk, dt, 6, 0.85);
-  const hy = sY.step(my2 * 5 + nz(t, 0.28, 0.60, 1.10) * 1.6 * lk, dt, 6, 0.85)
+  const hx = sX.step(mx2 * 7 * mvk + nz(t, 0.19, 0.44, 0.83) * 2.2 * lk, dt, 6, 0.85);
+  const hy = sY.step(my2 * 5 * mvk + nz(t, 0.28, 0.60, 1.10) * 1.6 * lk, dt, 6, 0.85)
              + Math.sin(t * 1.65) * 2.2 - openness * 3;
   const fr = fRot.step(mx2 * 0.5, dt, 4.2, 0.8);
-  const fx = fX.step(mx2 * 5.5 + nz(t, 0.17, 0.41, 0.79) * 1.1 * lk, dt, 4.2, 0.8);
-  const fy = fY.step(my2 * 4.2 + nz(t, 0.26, 0.55, 1.03) * 0.9 * lk, dt, 4.2, 0.8)
+  const fx = fX.step(mx2 * 5.5 * mvk + nz(t, 0.17, 0.41, 0.79) * 1.1 * lk, dt, 4.2, 0.8);
+  const fy = fY.step(my2 * 4.2 * mvk + nz(t, 0.26, 0.55, 1.03) * 0.9 * lk, dt, 4.2, 0.8)
              + Math.sin(t * 1.65 + 0.7) * 1.1 - openness * 1.5;
   const swx = swX.step(mx2 * 2.5 + nz(t, 0.21, 0.47, 0.91) * (1.4 * lk + wind * 2.5)
               + wind * 2.2 * Math.sin(t * 2.7), dt, 3.5, 0.6);
@@ -1426,6 +1504,10 @@ function loop(now) {
       case "face": // หน้ารับแรงอีโมตอ่อนกว่าหัวนิด — ได้มิติพารัลแลกซ์เหมือนขยับด้วยเมาส์
         n.el.style.transform =
           `translate(${fx * k + eHX * 0.55}px, ${fy * k + eHY * 0.55}px) rotate(${fr * k + eHR * 0.5}deg)`; break;
+      case "handL": case "handR": {
+        const p = handPos[n.m === "handL" ? 0 : 1];
+        n.el.style.transform = `translate(${p.x}px, ${p.y}px)`; break;
+      }
       case "sway":
         n.el.style.transform = `translate(${swx * k}px, ${swy * k}px) rotate(${swr * k}deg)`; break;
       case "wiggle":
