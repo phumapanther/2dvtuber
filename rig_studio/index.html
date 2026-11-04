@@ -327,6 +327,8 @@ Promise.all([
 
 function boot() {
 const def = window.AVATAR_DEF;
+// อวตารตัวแรกอาจไม่มีในเครื่องนี้ (car7 อยู่ใน repo private) -> เปิดตัวถัดไปแทนการขึ้น error
+if (!def && AV === AVATARS[0].id && AVATARS[1]) { params.set("avatar", AVATARS[1].id); location.replace("?" + params); return; }
 if (!def) { alert("ไม่พบ " + DIR + "avatar.js — เช็คชื่อโฟลเดอร์ใน avatars.js"); return; }
 document.title = def.name + " — Rig Studio";
 
